@@ -2,8 +2,7 @@ import { INPUT } from '@config/input.ts';
 import { type OutputId } from '@config/output.ts';
 import { persistentAtom } from '@nanostores/persistent';
 import { atom, map } from 'nanostores';
-import type { LintChunkMap, RangeIndices } from '@type/linting.ts';
-import type { Lint } from 'harper.js';
+import type { Lint, LintChunkMap, RangeIndices } from '@type/linting.ts';
 import { $option } from './options.ts';
 
 /**
@@ -14,6 +13,12 @@ import { $option } from './options.ts';
 export const $persistedInputText = persistentAtom<string>(
 	INPUT.id,
 	INPUT.defaultValue,
+);
+
+/** Completed checks for the remembered input, if available. */
+export const $persistedAnalysis = persistentAtom<string | undefined>(
+	'analysis',
+	undefined,
 );
 
 /**

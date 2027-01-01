@@ -1,4 +1,12 @@
-import type { Lint } from 'harper.js';
+import type { Lint as HarperLint } from 'harper.js';
+
+/** Only the details needed by the editor and lint popover. */
+export type Lint = Pick<
+	HarperLint,
+	'lint_kind' | 'lint_kind_pretty' | 'message_html'
+> & {
+	span(): { start: number; end: number };
+};
 
 /**
  * A tuple representing a substring range in a string.

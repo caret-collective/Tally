@@ -1,5 +1,5 @@
 import { getLocale } from '@i18n/index.ts';
-import { $input, $lintChunkMap } from '@stores/state.ts';
+import { $lintChunkMap } from '@stores/state.ts';
 import {
 	$lintingRegion,
 	$option,
@@ -18,22 +18,12 @@ import {
 	doesLocaleSupportLinting,
 	getBestMatchingLintingRegion,
 } from './utils.ts';
-import { doContinueAnalyzingAfterPrompt, logElapsedTime } from '../utils.ts';
+import { logElapsedTime } from '../utils.ts';
 
 /**
  * Keys identifying the different lint chunk groups.
  */
 type LintChunkKey = keyof LintChunkMap;
-
-/**
- * Determines whether linting should be performed.
- *
- * Linting is enabled only when the current locale supports it and
- * grammar checking is turned on.
- *
- * @returns `true` if linting should run; otherwise `false`.
- */
-const doLint = () => localeSupportsLinting && $option.enableLinting.get();
 
 /**
  * Resolve and return the corresponding linting dialect for a given locale and region.
@@ -54,53 +44,30 @@ function resolveDialect<T extends LintingLanguageId>(
 	];
 }
 
-/**
- * Updates the active linting region.
- *
- * Applies the corresponding dialect, re-lints the current input,
- * and persists the selected region for the current locale.
- *
- * @param regionId - Newly selected linting region.
- */
-export async function updateLintingRegion(
-	regionId: (typeof $lintingRegion)['value'],
-) {
-	if (!regionId || !localeSupportsLinting) return;
+/** Resolve auto before comparing results from different sessions. */
+export function getLintingDialect() {
+	const region = $lintingRegion.get();
 
-	await linter.setDialect(resolveDialect(currentLocaleId, regionId));
+	if (!localeSupportsLinting || !region || !$option.enableLinting.get()) return;
 
-	const { text, visibleRangeIndices } = $input.get();
+	return resolveDialect(currentLocaleId, region);
+}
 
-	lintText(text, visibleRangeIndices);
-
-	$persistedLintingRegion[currentLocaleId].set(regionId);
+export function updateLintingRegion(region: (typeof $lintingRegion)['value']) {
+	if (region && localeSupportsLinting) {
+		$persistedLintingRegion[currentLocaleId].set(region);
+	}
 }
 
 /**
  * Clears all lint chunks from the current lint state.
  */
 export function clearLintChunks() {
-	$lintChunkMap.setKey('visible', undefined);
-	$lintChunkMap.setKey('trailing', undefined);
-	$lintChunkMap.setKey('leading', undefined);
-}
-
-/**
- * Clears existing lint chunks when disabled, and triggers linting
- * for the current input when enabled.
- *
- * @param enableLinting - Whether grammar checking is enabled.
- */
-export function toggleLinting(enableLinting: boolean) {
-	if (!enableLinting) {
-		clearLintChunks();
-
-		return;
-	}
-
-	const { text, visibleRangeIndices } = $input.get();
-
-	lintText(text, visibleRangeIndices);
+	$lintChunkMap.set({
+		visible: undefined,
+		trailing: undefined,
+		leading: undefined,
+	});
 }
 
 /**
@@ -111,22 +78,15 @@ export function toggleLinting(enableLinting: boolean) {
  *
  * @param text - Full input text to lint.
  * @param visibleRangeIndices - Indices of the visible text range.
- * @param skipLargeInputWarning - Whether to skip the large input warning.
+ * @param dialect - The resolved dialect for this analysis.
+ * @param isCurrent - Whether the results still belong to the current input and settings.
  */
-export function lintText(
+export async function lintText(
 	text: string,
 	visibleRangeIndices: RangeIndices,
-	skipLargeInputWarning: boolean = false,
+	dialect: Dialect,
+	isCurrent: () => boolean,
 ) {
-	if (
-		!doLint() ||
-		(!skipLargeInputWarning && !doContinueAnalyzingAfterPrompt(text.length))
-	) {
-		clearLintChunks();
-
-		return;
-	}
-
 	const chunkStartIndices = computeChunkStartIndices(
 		[...visibleRangeIndices, text.length],
 		MIN_CHARS_PER_CHUNK,
@@ -142,11 +102,19 @@ export function lintText(
 
 	// Shift items one position to the left so that the chunks are in the following order: visible, trailing, then leading
 	jobsArgs.push(jobsArgs.shift()!);
-	jobsArgs.forEach(({ key, subStr, start }) => {
-		if (start === undefined) return;
+	await Promise.all(
+		jobsArgs.map(({ key, subStr, start }) => {
+			if (start === undefined) return;
 
-		lintJobRunner.addJob(key, [key, start, subStr]);
-	});
+			return lintJobRunner.addJob(key, [
+				key,
+				start,
+				subStr,
+				dialect,
+				isCurrent,
+			]);
+		}),
+	);
 }
 
 /**
@@ -161,28 +129,37 @@ const CHUNK_KEYS: readonly [LintChunkKey, LintChunkKey, LintChunkKey] = [
 ];
 
 const currentLocaleId = getLocale();
-const currentLintingRegionId = $lintingRegion.get();
 const localeSupportsLinting = doesLocaleSupportLinting(currentLocaleId);
-const dialect =
-	localeSupportsLinting && currentLintingRegionId
-		? resolveDialect(currentLocaleId, currentLintingRegionId)
-		: Dialect.American;
-const linter = new WorkerLinter({
-	binary,
-	dialect,
-});
+let linter: WorkerLinter | undefined;
+let activeDialect: Dialect | undefined;
+
 const lintJobRunner = createJobRunner(
-	async (key: keyof LintChunkMap, start: number, text: string) => {
+	async (
+		key: keyof LintChunkMap,
+		start: number,
+		text: string,
+		dialect: Dialect,
+		isCurrent: () => boolean,
+	) => {
+		if (!isCurrent()) return;
+
 		const startTs = performance.now();
 
-		// If grammar checking was disabled while this job was queued, discard the results
-		if (!doLint()) return;
+		// Wait for a cache miss before starting the worker.
+		if (!linter) {
+			linter = new WorkerLinter({ binary, dialect });
+		} else if (activeDialect !== dialect) {
+			await linter.setDialect(dialect);
+		}
+		activeDialect = dialect;
 
-		$lintChunkMap.setKey(key, {
-			start,
-			lints: await linter.lint(text),
-		});
+		if (!isCurrent()) return;
 
+		const lints = await linter.lint(text);
+
+		if (!isCurrent()) return;
+
+		$lintChunkMap.setKey(key, { start, lints });
 		logElapsedTime(`Linted ${key} text chunk`, startTs);
 	},
 );
