@@ -147,11 +147,10 @@ const { label, placeholder } = getLocaleMessages(getLocale(Astro)).input;
 	import { INPUT } from '@config/input.ts';
 	import { LINT_KINDS, type LintKind } from '@lib/harper.ts';
 	import { $input, $lintChunkMap } from '@stores/state.ts';
-	import type { LintChunkMap, RangeIndices } from '@type/linting.ts';
+	import type { Lint, LintChunkMap, RangeIndices } from '@type/linting.ts';
 	import { addScrollStartListener, getDefinedElementById } from '@utils/dom.ts';
 	import { immediateDebounce } from '@utils/immediate-debounce.ts';
 	import { addValueToMapSet } from '@utils/object.ts';
-	import { type Lint } from 'harper.js';
 
 	/**
 	 * Creates a Range object for a text node.
@@ -194,12 +193,16 @@ const { label, placeholder } = getLocaleMessages(getLocale(Astro)).input;
 	function updateHighlights(lintChunkMap: Readonly<LintChunkMap>) {
 		const textNode = input.firstChild;
 
-		if (!textNode) return;
+		allLints = [];
+
+		if (!textNode) {
+			for (const kind of LINT_KINDS) CSS.highlights.delete(kind);
+
+			return;
+		}
 
 		const inputLength = textNode.nodeValue?.length ?? 0;
 		const newLintKindToHighlightMap = new Map<LintKind, Highlight>();
-
-		allLints = [];
 
 		for (const lintChunk of Object.values(lintChunkMap)) {
 			if (!lintChunk) continue;
@@ -277,13 +280,15 @@ const { label, placeholder } = getLocaleMessages(getLocale(Astro)).input;
 	function getVisibleRangeIndices(textNode: Node | undefined): RangeIndices {
 		const { top, left, bottom, right } = input.getBoundingClientRect();
 		const maxEnd = textNode?.nodeValue?.length ?? 0;
-		const start = document.caretPositionFromPoint(left, top)?.offset ?? 0;
-		const end =
-			document.caretPositionFromPoint(right, bottom)?.offset ?? maxEnd;
-		const clippedStart = Math.max(start, 0);
-		const clippedEnd = Math.min(end, maxEnd);
+		const first = document.caretPositionFromPoint(left, top);
+		const last = document.caretPositionFromPoint(right, bottom);
 
-		return [clippedStart, clippedEnd];
+		// At the editor boundary the browser may return a neighboring node's
+		// offset, which would make the saved chunks overlap.
+		const start = first && first.offsetNode === textNode ? first.offset : 0;
+		const end = last && last.offsetNode === textNode ? last.offset : maxEnd;
+
+		return start <= end ? [start, end] : [0, maxEnd];
 	}
 
 	/**

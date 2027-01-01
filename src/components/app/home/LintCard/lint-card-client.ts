@@ -1,5 +1,5 @@
 import { getDefinedElementById } from '@utils/dom.ts';
-import type { Lint } from 'harper.js';
+import type { Lint } from '@type/linting.ts';
 import { assert } from 'radashi';
 import { CLASS } from './lint-card.ts';
 

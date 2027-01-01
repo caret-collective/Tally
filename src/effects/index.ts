@@ -6,13 +6,10 @@ import {
 	$persistedTheme,
 	$theme,
 } from '@stores/options.ts';
-import { analyzeText } from '@actions/analysis/analyzer';
+import { analyzeText, rememberAnalysis } from '@actions/analysis/analyzer';
 import { toggleDebugLogging } from '@actions/logger';
 import { THEME } from '@config/theme.ts';
-import {
-	toggleLinting,
-	updateLintingRegion,
-} from '@actions/analysis/linting/linter.ts';
+import { updateLintingRegion } from '@actions/analysis/linting/linter.ts';
 
 /**
  * Persists theme changes to localStorage, skipping sponsor-only themes.
@@ -36,12 +33,14 @@ $theme.subscribe((themeId) => {
  *
  * If `rememberInputText` is enabled, saves the current input to `$persistedInputText`.
  */
-$input.subscribe(async ({ text, visibleRangeIndices }) => {
+$input.subscribe(({ text, visibleRangeIndices }) => {
+	if ($option.rememberInputText.get() && $persistedInputText.get() !== text) {
+		// Release the previous results before writing potentially large input.
+		rememberAnalysis(false);
+		$persistedInputText.set(text);
+	}
+
 	analyzeText(text, visibleRangeIndices);
-
-	if (!$option.rememberInputText.get()) return;
-
-	$persistedInputText.set(text);
 });
 
 /**
@@ -53,14 +52,17 @@ $option.rememberInputText.subscribe((rememberInputText) => {
 	const text = rememberInputText ? $input.get().text : INPUT.defaultValue;
 
 	$persistedInputText.set(text);
+	rememberAnalysis(rememberInputText);
 });
 
-/**
- * Subscribes to grammar-checking option changes.
- *
- * Enables or disables linting behavior when the option is toggled.
- */
-$option.enableLinting.subscribe(toggleLinting);
+function analyzeCurrentInput() {
+	const { text, visibleRangeIndices } = $input.get();
+
+	analyzeText(text, visibleRangeIndices);
+}
+
+// The initial $input subscription already uses the saved preferences.
+$option.enableLinting.listen(analyzeCurrentInput);
 
 /**
  * Subscribes to debug-logging option changes.
@@ -74,4 +76,7 @@ $option.enableDebugLogging.subscribe(toggleDebugLogging);
  *
  * Updates linting configuration to reflect the selected region.
  */
-$lintingRegion.subscribe(updateLintingRegion);
+$lintingRegion.listen((region) => {
+	updateLintingRegion(region);
+	analyzeCurrentInput();
+});

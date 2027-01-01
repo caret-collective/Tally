@@ -1,5 +1,5 @@
 import { $lintPopover } from '@stores/state.ts';
-import type { Lint } from 'harper.js';
+import type { Lint } from '@type/linting.ts';
 
 /**
  * Updates the lint popover position and content.

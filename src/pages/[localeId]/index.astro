@@ -112,11 +112,13 @@ export function getStaticPaths() {
 		<Article entry={relatedEntry} />
 	</Main>
 	<Footer />
-	<!-- Preload the input text as soon as possible to prevent FOUC -->
-	<script is:inline async type="module" define:vars={inputPreloadVars}>
+	<!-- Populate the editor before its module can save an empty initial value. -->
+	<script is:inline define:vars={inputPreloadVars}>
 		document.getElementById(id).textContent =
 			new URLSearchParams(document.location.search).get(id) ??
-			localStorage.getItem(id) ??
+			(localStorage.getItem('rememberInputText') === 'true'
+				? localStorage.getItem(id)
+				: null) ??
 			d;
 	</script>
 </PageLayout>
